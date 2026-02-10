@@ -1,0 +1,3 @@
+[submodule "leetquery-backend"]
+	path = leetquery-backend
+	url = https://github.com/Cherla-Yeshwanth-Reddy/leetquery-backend.git
