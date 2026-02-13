@@ -1,7 +1,129 @@
-.env
+# Build & Gradle
 build/
 .gradle/
-*.iml
+*.class
+*.jar
+*.war
+*.aar
+target/
+out/
+dist/
+*.apk
+*.aab
+
+# Android Studio
 .idea/
+*.iml
+*.iws
+*.ipr
+*.swp
+*.swo
+*~
+.DS_Store
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# IDE
+.eclipse
+.vscode/
+.sublime-project
+*.sublime-workspace
+
+# Gradle Wrapper
+gradle-wrapper.jar
+.gradletasknamecache
+
+# Local environment
 local.properties
-*.hprof
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+*.dex
+*.apk
+*.ap_
+*.aab
+app/build/
+build/
+
+# Signing
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pfx
+
+# Maven
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+dependency-reduced-pom.xml
+
+# Node (if used)
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Python (if used)
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+pip-log.txt
+pip-delete-this-directory.txt
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*~
+.*.swp
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Sensitive files
+*.p12
+*.pkcs12
+*.pfx
+secrets/
+private/
+
+# Test coverage
+coverage/
+.coverage
+htmlcov/
+
+# Generated files
+**/generated/
+**/gen/
+
+# Exclude vendor/lib if applicable
+vendor/
+lib/
