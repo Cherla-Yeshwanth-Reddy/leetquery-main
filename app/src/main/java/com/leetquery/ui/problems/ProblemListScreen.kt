@@ -177,7 +177,7 @@ fun ProblemListScreen(
 
                                 items(stage.problems) { problem ->
                                     ProblemItem(problem) {
-                                        navController.navigate(Screen.SqlEditor.route)
+                                        navController.navigate("sql_editor/${problem.id}")
                                     }
                                 }
                             }

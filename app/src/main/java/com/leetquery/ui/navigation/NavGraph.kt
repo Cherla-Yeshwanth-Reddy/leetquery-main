@@ -16,13 +16,14 @@ import com.leetquery.ui.problems.ScenarioListScreen
 import com.leetquery.ui.problems.SqlEditorScreen
 import com.leetquery.ui.settings.SettingsScreen
 import com.leetquery.ui.splash.SplashScreen
-import com.leetquery.viewmodels.AuthViewModel
-import com.leetquery.viewmodels.SqlViewModel
+import androidx.compose.runtime.LaunchedEffect
+import com.leetquery.viewmodels.SqlExecutionViewModel
 
 @Composable
 fun LeetQueryNavHost(navController: NavHostController) {
     val authViewModel: AuthViewModel = viewModel()
-    val sqlViewModel: SqlViewModel = viewModel()
+    val executionViewModel: SqlExecutionViewModel = viewModel()
+    val problemsViewModel: ProblemsViewModel = viewModel()
     
     NavHost(
         navController = navController,
@@ -47,16 +48,38 @@ fun LeetQueryNavHost(navController: NavHostController) {
             ScenarioListScreen(navController = navController)
         }
         composable(Screen.ProblemList.route) {
-            ProblemListScreen(navController = navController)
+            ProblemListScreen(
+                navController = navController,
+                viewModel = problemsViewModel
+            )
         }
-        composable(Screen.SqlEditor.route) {
-            SqlEditorScreen(navController = navController, viewModel = sqlViewModel)
+        composable(Screen.SqlEditor.route) { backStackEntry ->
+            val problemId = backStackEntry.arguments?.getString("problemId")
+            LaunchedEffect(problemId) {
+                problemId?.let { executionViewModel.enterProblemMode(it) }
+            }
+            SqlEditorScreen(
+                navController = navController,
+                viewModel = executionViewModel,
+                problemsViewModel = problemsViewModel
+            )
         }
         composable(Screen.FreeLab.route) {
-            FreeLabScreen(navController = navController, viewModel = sqlViewModel)
+            LaunchedEffect(Unit) {
+                executionViewModel.enterFreeLabMode()
+            }
+            FreeLabScreen(navController = navController, viewModel = executionViewModel)
         }
-        composable(Screen.TutorialMode.route) {
+        composable(Screen.TutorialMode.route) { backStackEntry ->
+            val weekNumber = backStackEntry.arguments?.getString("weekNumber")?.toIntOrNull() ?: 1
+            val challengeId = backStackEntry.arguments?.getString("challengeId")?.toLongOrNull() ?: 1L
+            
+            LaunchedEffect(weekNumber, challengeId) {
+                executionViewModel.enterTutorialMode(weekNumber, challengeId)
+            }
+            
             com.leetquery.ui.tutorial.TutorialModeScreen(
+                viewModel = executionViewModel,
                 onNavigateBack = { navController.popBackStack() }
             )
         }

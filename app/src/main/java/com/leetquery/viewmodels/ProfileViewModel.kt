@@ -15,35 +15,32 @@ data class ProfileStats(
     val totalProblems: Int = 50
 )
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.collectLatest
+
 class ProfileViewModel : ViewModel() {
-    private val solvedProblemsRepository = SolvedProblemsRepository()
     
     private val _stats = MutableStateFlow(ProfileStats())
     val stats: StateFlow<ProfileStats> = _stats.asStateFlow()
     
     init {
-        loadStats()
-    }
-    
-    private fun loadStats() {
+        // Observe solves reactively
         viewModelScope.launch {
-            try {
-                val userId = SupabaseService.client?.gotrue?.currentUserOrNull()?.id ?: return@launch
-                
-                // Get count of solved problems from Problem Solving page
-                val solvedCount = solvedProblemsRepository.getSolvedProblemsCount(userId)
-                
-                _stats.value = ProfileStats(
-                    problemsSolved = solvedCount,
-                    totalProblems = 50 // This can be dynamic based on backend
+            SolvedProblemsRepository.solvedCountFlow.collectLatest { count ->
+                _stats.value = _stats.value.copy(
+                    problemsSolved = count
                 )
-            } catch (e: Exception) {
-                // Keep default stats on error
             }
         }
+        
+        // Initial load
+        refreshStats()
     }
     
     fun refreshStats() {
-        loadStats()
+        viewModelScope.launch {
+            SolvedProblemsRepository.loadSolvedProblems()
+        }
     }
 }

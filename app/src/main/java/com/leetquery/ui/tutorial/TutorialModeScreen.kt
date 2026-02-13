@@ -16,9 +16,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.leetquery.repositories.TutorialProgressRepository
-import com.leetquery.repositories.TutorialRepository
-import com.leetquery.viewmodels.TutorialViewModel
+import com.leetquery.viewmodels.SqlExecutionViewModel
+import com.leetquery.viewmodels.ExecutionState
+import com.leetquery.models.ValidationError
 import io.ktor.client.*
 import io.ktor.client.engine.cio.*
 import io.ktor.client.plugins.contentnegotiation.*
@@ -29,56 +29,27 @@ import kotlinx.serialization.json.Json
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TutorialModeScreen(
+    viewModel: SqlExecutionViewModel,
     onNavigateBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    
-    // Initialize HTTP client
-    val httpClient = remember {
-        HttpClient(CIO) {
-            install(ContentNegotiation) {
-                json(Json {
-                    ignoreUnknownKeys = true
-                    isLenient = true
-                })
-            }
-        }
-    }
-    
-    // Initialize repositories and ViewModel
-    val tutorialRepository = remember { TutorialRepository(httpClient) }
-    val progressRepository = remember { TutorialProgressRepository(context) }
-    val viewModel: TutorialViewModel = viewModel {
-        TutorialViewModel(tutorialRepository, progressRepository)
-    }
-    
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    
+    val executionState by viewModel.executionState.collectAsState()
     val currentChallenge by viewModel.currentChallenge.collectAsState()
-    val progress by viewModel.progress.collectAsState()
-    val queryResult by viewModel.queryResult.collectAsState()
-    val schema by viewModel.schema.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val revealedHintIndex by viewModel.revealedHintIndex.collectAsState()
     
     var showResetDialog by remember { mutableStateOf(false) }
-    var userQuery by remember { mutableStateOf("") }
-    var hintRevealed by remember { mutableStateOf(false) }
-    var schemaExpanded by remember { mutableStateOf(false) }
-    
-    // Reset hint and schema state when challenge changes
-    LaunchedEffect(currentChallenge?.id) {
-        hintRevealed = false
-        schemaExpanded = false
-        userQuery = "" // Clear SQL editor when switching challenges
-    }
+    var userQuery by viewModel.currentQuery.collectAsState()
     
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             TutorialDrawer(
                 viewModel = viewModel,
-                onStageSelected = { stage, difficulty ->
-                    viewModel.selectChallenge(stage, difficulty)
+                onStageSelected = { week, challengeId ->
+                    viewModel.enterTutorialMode(week, challengeId)
                     scope.launch { drawerState.close() }
                 }
             )
@@ -114,19 +85,12 @@ fun TutorialModeScreen(
                     // Question Panel
                     QuestionPanel(
                         challenge = challenge,
-                        schema = schema?.schemaInfo,
-                        hintRevealed = hintRevealed,
-                        onHintReveal = { hintRevealed = true },
-                        schemaExpanded = schemaExpanded,
-                        onSchemaToggle = {
-                            schemaExpanded = !schemaExpanded
-                            if (schemaExpanded && schema == null) {
-                                viewModel.loadSchema()
-                            }
-                        },
-                        onDifficultySelected = { difficulty ->
-                            viewModel.selectChallenge(challenge.stageNumber, difficulty)
-                        }
+                        schema = null, // Schema can be integrated into the VM later
+                        hintRevealed = revealedHintIndex >= 0,
+                        onHintReveal = { viewModel.revealNextHint() },
+                        schemaExpanded = false,
+                        onSchemaToggle = { /* Schema toggle */ },
+                        onDifficultySelected = { /* Already in Tutorial mode with specific ID */ }
                     )
                     
                     Spacer(modifier = Modifier.height(16.dp))
@@ -134,8 +98,8 @@ fun TutorialModeScreen(
                     // SQL Editor
                     SqlEditorSection(
                         query = userQuery,
-                        onQueryChange = { userQuery = it },
-                        onExecute = { viewModel.executeQuery(userQuery) },
+                        onQueryChange = { viewModel.updateQuery(it) },
+                        onExecute = { viewModel.executeQuery() },
                         isLoading = isLoading
                     )
                     
@@ -143,62 +107,14 @@ fun TutorialModeScreen(
                     
                     // Result Panel
                     ResultPanel(
-                        queryResult = queryResult,
+                        executionState = executionState,
                         challengeType = challenge.challengeType
                     )
-                } ?: run {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val error by viewModel.error.collectAsState()
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (isLoading) {
-                                CircularProgressIndicator(color = Color(0xFF4FFFB0))
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text("Fetching challenges...", color = Color.White)
-                            } else if (error != null) {
-                                Text(
-                                    text = "⚠️ Error",
-                                    color = Color.Red,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text(
-                                    text = error!!,
-                                    color = Color.Red,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(
-                                    onClick = { viewModel.loadChallenges() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4FFFB0))
-                                ) {
-                                    Text("Retry", color = Color(0xFF1A1A2E))
-                                }
-                            } else {
-                                Text(
-                                    "No challenges found. Please check your backend connection.",
-                                    color = Color.White,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(
-                                    onClick = { viewModel.loadChallenges() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4FFFB0))
-                                ) {
-                                    Text("Refresh", color = Color(0xFF1A1A2E))
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
     }
+}
     
     // Reset Confirmation Dialog
     if (showResetDialog) {
@@ -449,7 +365,7 @@ fun SqlEditorSection(
 
 @Composable
 fun ResultPanel(
-    queryResult: com.leetquery.models.QueryExecutionResponse?,
+    executionState: ExecutionState,
     challengeType: String
 ) {
     var selectedTab by remember { mutableStateOf(0) }
@@ -478,9 +394,9 @@ fun ResultPanel(
                     .padding(16.dp)
             ) {
                 when (selectedTab) {
-                    0 -> ResultsTab(queryResult)
-                    1 -> RelationalAlgebraTab(queryResult, challengeType)
-                    2 -> TutorTipsTab(queryResult)
+                    0 -> ResultsTab(executionState)
+                    1 -> RelationalAlgebraTab(executionState, challengeType)
+                    2 -> TutorTipsTab(executionState)
                 }
             }
         }
@@ -488,34 +404,32 @@ fun ResultPanel(
 }
 
 @Composable
-fun ResultsTab(queryResult: com.leetquery.models.QueryExecutionResponse?) {
-    if (queryResult == null) {
-        Text("Execute a query to see results")
-    } else {
-        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-            queryResult.resultData?.let { data ->
+fun ResultsTab(executionState: ExecutionState) {
+    when (executionState) {
+        is ExecutionState.Idle -> Text("Execute a query to see results")
+        is ExecutionState.Loading -> CircularProgressIndicator()
+        is ExecutionState.Success -> {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                val data = executionState.rows
                 Text("${data.size} rows returned", fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
-                // Simple table display
                 data.forEach { row ->
                     Text(row.toString(), style = MaterialTheme.typography.bodySmall)
                 }
-            } ?: run {
-                Text("Query executed successfully (no results)")
             }
         }
+        is ExecutionState.Error -> Text("Error: ${executionState.message}", color = Color.Red)
     }
 }
 
 @Composable
 fun RelationalAlgebraTab(
-    queryResult: com.leetquery.models.QueryExecutionResponse?,
+    executionState: ExecutionState,
     challengeType: String
 ) {
-    if (challengeType == "DQL" && queryResult?.status == "SUCCESS") {
-        // Relational algebra feature not yet implemented in backend
+    if (challengeType == "DQL" && executionState is ExecutionState.Success) {
         Text(
-            text = "Relational algebra visualization coming soon!",
+            text = executionState.relationalAlgebra ?: "Relational algebra visualization coming soon!",
             style = MaterialTheme.typography.bodyMedium,
             color = Color.Gray
         )
@@ -525,19 +439,19 @@ fun RelationalAlgebraTab(
 }
 
 @Composable
-fun TutorTipsTab(queryResult: com.leetquery.models.QueryExecutionResponse?) {
-    val color = when (queryResult?.status) {
-        "SUCCESS" -> Color.Green
-        "WARNING" -> Color(0xFFFFA500)
-        "ERROR" -> Color.Red
-        else -> Color.Gray
+fun TutorTipsTab(executionState: ExecutionState) {
+    when (executionState) {
+        is ExecutionState.Error -> {
+            Column {
+                Text(executionState.message, color = Color.Red)
+                executionState.errors.forEach { error ->
+                    Text("• ${error.message}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        is ExecutionState.Success -> Text("Great job! Your query is correct.", color = Color.Green)
+        else -> Text("No feedback yet")
     }
-    
-    Text(
-        text = queryResult?.message ?: "No feedback yet",
-        color = color,
-        style = MaterialTheme.typography.bodyMedium
-    )
 }
 
 @Composable

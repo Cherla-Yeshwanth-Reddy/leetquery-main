@@ -17,15 +17,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.leetquery.viewmodels.TutorialViewModel
+import com.leetquery.viewmodels.SqlExecutionViewModel
 
 @Composable
 fun TutorialDrawer(
-    viewModel: TutorialViewModel,
-    onStageSelected: (Int, String) -> Unit
+    viewModel: SqlExecutionViewModel,
+    onStageSelected: (Int, Long) -> Unit
 ) {
     val challenges by viewModel.challenges.collectAsState()
-    val progress by viewModel.progress.collectAsState()
+    val progress by viewModel.tutorialProgress.collectAsState()
     
     // Group challenges by stage
     val stageGroups = challenges.groupBy { it.stageNumber }
@@ -94,8 +94,8 @@ fun StageItem(
     stageTitle: String,
     challenges: List<com.leetquery.models.Challenge>,
     progress: com.leetquery.models.TutorialProgress,
-    viewModel: TutorialViewModel,
-    onStageSelected: (Int, String) -> Unit
+    viewModel: SqlExecutionViewModel,
+    onStageSelected: (Int, Long) -> Unit
 ) {
     val difficulties = listOf("EASY", "MEDIUM", "HARD")
     val completedDifficulties = difficulties.count { diff ->
@@ -175,7 +175,8 @@ fun StageItem(
                                         shape = MaterialTheme.shapes.small
                                     )
                                     .clickable(enabled = isUnlocked) {
-                                        onStageSelected(stageNumber, diff)
+                                        val challenge = challenges.find { it.difficulty == diff }
+                                        challenge?.let { onStageSelected(stageNumber, it.id) }
                                     }
                             )
                         }

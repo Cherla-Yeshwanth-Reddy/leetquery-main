@@ -1,128 +1,189 @@
 package com.leetquery.repositories
 
-import android.util.Log
 import com.leetquery.services.SupabaseService
-import io.github.jan.supabase.postgrest.postgrest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
 
-@Serializable
-data class SolvedProblem(
-    val user_id: String,
-    val problem_id: Int,
-    val solved_at: String? = null
-)
-
 /**
- * Repository for tracking solved problems from the Problem Solving page.
+ * FIXED: Thread-safe repository for tracking solved SQL problems.
  */
-class SolvedProblemsRepository {
+object SolvedProblemsRepository {
     
-    companion object {
-        private const val TAG = "SolvedProblemsRepository"
-    }
+    private val solvedProblems = ConcurrentHashMap.newKeySet<String>()
+    private val problemMetadata = ConcurrentHashMap<String, SolvedProblemMetadata>()
+    private val writeMutex = Mutex()
     
-    /**
-     * Mark a problem as solved for the current user.
-     */
-    suspend fun markProblemSolved(userId: String, problemId: Int): Boolean {
-        return withContext(Dispatchers.IO) {
+    private val _solvedProblemsFlow = MutableStateFlow<Set<String>>(emptySet())
+    val solvedProblemsFlow: StateFlow<Set<String>> = _solvedProblemsFlow.asStateFlow()
+    
+    private val _solvedCountFlow = MutableStateFlow(0)
+    val solvedCountFlow: StateFlow<Int> = _solvedCountFlow.asStateFlow()
+    
+    private val pendingSyncs = ConcurrentHashMap.newKeySet<String>()
+    
+    suspend fun markProblemSolved(
+        problemId: String,
+        solveTimeMs: Long = 0L,
+        attempts: Int = 1
+    ): Boolean {
+        return writeMutex.withLock {
             try {
-                val client = SupabaseService.client ?: run {
-                    Log.e(TAG, "Supabase client not initialized")
-                    return@withContext false
-                }
+                val wasNew = solvedProblems.add(problemId)
                 
-                val solvedProblem = SolvedProblem(
-                    user_id = userId,
-                    problem_id = problemId
+                val metadata = SolvedProblemMetadata(
+                    problemId = problemId,
+                    solvedAt = System.currentTimeMillis(),
+                    solveTimeMs = solveTimeMs,
+                    attempts = attempts
+                )
+                problemMetadata[problemId] = metadata
+                emitSolvedProblemsUpdate()
+                
+                val userId = SupabaseService.client.auth.currentUserOrNull()?.id
+                    ?: return@withLock wasNew
+                
+                SupabaseService.client.from("solved_problems").upsert(
+                    mapOf(
+                        "user_id" to userId,
+                        "problem_id" to problemId,
+                        "solved_at" to metadata.solvedAt,
+                        "solve_time_ms" to metadata.solveTimeMs,
+                        "attempts" to metadata.attempts
+                    )
                 )
                 
-                // Insert or ignore if already exists
-                client.postgrest["solved_problems"].insert(solvedProblem)
-                Log.d(TAG, "Marked problem $problemId as solved for user $userId")
+                pendingSyncs.remove(problemId)
+                wasNew
+            } catch (e: Exception) {
+                pendingSyncs.add(problemId)
                 true
-                
-            } catch (e: Exception) {
-                Log.e(TAG, "Error marking problem as solved", e)
-                false
             }
         }
     }
     
-    /**
-     * Get count of solved problems for a user.
-     */
-    suspend fun getSolvedProblemsCount(userId: String): Int {
-        return withContext(Dispatchers.IO) {
+    fun isProblemSolved(problemId: String): Boolean = solvedProblems.contains(problemId)
+    
+    fun getSolvedProblems(): Set<String> = solvedProblems.toSet()
+    
+    fun getProblemMetadata(problemId: String): SolvedProblemMetadata? = problemMetadata[problemId]
+    
+    fun getAllMetadata(): Map<String, SolvedProblemMetadata> = problemMetadata.toMap()
+    
+    fun getSolvedCount(): Int = solvedProblems.size
+    
+    suspend fun loadSolvedProblems(): Result<Unit> {
+        return writeMutex.withLock {
             try {
-                val client = SupabaseService.client ?: run {
-                    Log.e(TAG, "Supabase client not initialized")
-                    return@withContext 0
+                val userId = SupabaseService.client.auth.currentUserOrNull()?.id
+                    ?: return@withLock Result.failure(Exception("User not authenticated"))
+                
+                val response = SupabaseService.client.from("solved_problems")
+                    .select {
+                        filter {
+                            eq("user_id", userId)
+                        }
+                    }
+                    .decodeList<SolvedProblemRecord>()
+                
+                solvedProblems.clear()
+                problemMetadata.clear()
+                
+                response.forEach { record ->
+                    solvedProblems.add(record.problem_id)
+                    problemMetadata[record.problem_id] = SolvedProblemMetadata(
+                        problemId = record.problem_id,
+                        solvedAt = record.solved_at,
+                        solveTimeMs = record.solve_time_ms ?: 0L,
+                        attempts = record.attempts ?: 1
+                    )
                 }
                 
-                val result = client.postgrest["solved_problems"]
-                    .select()
-                    .decodeList<SolvedProblem>()
-                    .filter { it.user_id == userId }
-                
-                Log.d(TAG, "User $userId has solved ${result.size} problems")
-                result.size
-                
+                emitSolvedProblemsUpdate()
+                syncPendingProblems()
+                Result.success(Unit)
             } catch (e: Exception) {
-                Log.e(TAG, "Error getting solved problems count", e)
-                0
+                Result.failure(e)
             }
         }
     }
     
-    /**
-     * Get list of solved problem IDs for a user.
-     */
-    suspend fun getSolvedProblemIds(userId: String): List<Int> {
-        return withContext(Dispatchers.IO) {
+    suspend fun syncPendingProblems() {
+        val toSync = pendingSyncs.toList()
+        toSync.forEach { problemId ->
             try {
-                val client = SupabaseService.client ?: run {
-                    Log.e(TAG, "Supabase client not initialized")
-                    return@withContext emptyList()
-                }
+                val userId = SupabaseService.client.auth.currentUserOrNull()?.id ?: return
+                val metadata = problemMetadata[problemId] ?: return
                 
-                val result = client.postgrest["solved_problems"]
-                    .select()
-                    .decodeList<SolvedProblem>()
-                    .filter { it.user_id == userId }
-                    .map { it.problem_id }
-                
-                Log.d(TAG, "User $userId solved problems: $result")
-                result
-                
-            } catch (e: Exception) {
-                Log.e(TAG, "Error getting solved problem IDs", e)
-                emptyList()
-            }
+                SupabaseService.client.from("solved_problems").upsert(
+                    mapOf(
+                        "user_id" to userId,
+                        "problem_id" to problemId,
+                        "solved_at" to metadata.solvedAt,
+                        "solve_time_ms" to metadata.solveTimeMs,
+                        "attempts" to metadata.attempts
+                    )
+                )
+                pendingSyncs.remove(problemId)
+            } catch (e: Exception) {}
         }
     }
     
-    /**
-     * Check if a specific problem is solved by the user.
-     */
-    suspend fun isProblemSolved(userId: String, problemId: Int): Boolean {
-        return withContext(Dispatchers.IO) {
-            try {
-                val client = SupabaseService.client ?: return@withContext false
-                
-                val result = client.postgrest["solved_problems"]
-                    .select()
-                    .decodeList<SolvedProblem>()
-                    .any { it.user_id == userId && it.problem_id == problemId }
-                
-                result
-                
-            } catch (e: Exception) {
-                Log.e(TAG, "Error checking if problem is solved", e)
-                false
-            }
+    suspend fun clearAllSolved() {
+        writeMutex.withLock {
+            solvedProblems.clear()
+            problemMetadata.clear()
+            pendingSyncs.clear()
+            emitSolvedProblemsUpdate()
         }
+    }
+    
+    fun getStats(): SolvedProblemsStats {
+        val metadata = problemMetadata.values
+        return SolvedProblemsStats(
+            totalSolved = solvedProblems.size,
+            averageSolveTimeMs = if (metadata.isNotEmpty()) metadata.map { it.solveTimeMs }.average().toLong() else 0L,
+            averageAttempts = if (metadata.isNotEmpty()) metadata.map { it.attempts }.average() else 0.0,
+            fastestSolveMs = metadata.minOfOrNull { it.solveTimeMs } ?: 0L,
+            slowestSolveMs = metadata.maxOfOrNull { it.solveTimeMs } ?: 0L,
+            firstSolvedAt = metadata.minOfOrNull { it.solvedAt } ?: 0L,
+            lastSolvedAt = metadata.maxOfOrNull { it.solvedAt } ?: 0L
+        )
+    }
+    
+    private fun emitSolvedProblemsUpdate() {
+        _solvedProblemsFlow.value = solvedProblems.toSet()
+        _solvedCountFlow.value = solvedProblems.size
     }
 }
+
+data class SolvedProblemMetadata(
+    val problemId: String,
+    val solvedAt: Long,
+    val solveTimeMs: Long,
+    val attempts: Int
+)
+
+@Serializable
+data class SolvedProblemRecord(
+    val user_id: String,
+    val problem_id: String,
+    val solved_at: Long,
+    val solve_time_ms: Long? = null,
+    val attempts: Int? = null
+)
+
+data class SolvedProblemsStats(
+    val totalSolved: Int,
+    val averageSolveTimeMs: Long,
+    val averageAttempts: Double,
+    val fastestSolveMs: Long,
+    val slowestSolveMs: Long,
+    val firstSolvedAt: Long,
+    val lastSolvedAt: Long
+)

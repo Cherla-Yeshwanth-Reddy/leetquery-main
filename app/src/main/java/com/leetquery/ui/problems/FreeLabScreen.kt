@@ -25,16 +25,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.leetquery.ui.components.HomeTopBar
 import com.leetquery.ui.components.ResultTable
-import com.leetquery.viewmodels.SqlViewModel
+import com.leetquery.viewmodels.SqlExecutionViewModel
+import com.leetquery.viewmodels.ExecutionState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FreeLabScreen(
     navController: NavController,
-    viewModel: SqlViewModel = viewModel()
+    viewModel: SqlExecutionViewModel = viewModel()
 ) {
-    var queryText by remember { mutableStateOf("SELECT * FROM students;") }
-    val queryResult by viewModel.queryResult.collectAsState()
+    val queryText by viewModel.currentQuery.collectAsState()
+    val executionState by viewModel.executionState.collectAsState()
 
     Scaffold(
         topBar = {
@@ -104,7 +105,7 @@ fun FreeLabScreen(
                                 )
                             )
                             Button(
-                                onClick = { viewModel.executeQuery(queryText) },
+                                onClick = { viewModel.executeQuery() },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color(0xFF4FFFB0)
                                 ),
@@ -134,7 +135,7 @@ fun FreeLabScreen(
                         ) {
                             BasicTextField(
                                 value = queryText,
-                                onValueChange = { queryText = it },
+                                onValueChange = { viewModel.updateQuery(it) },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState()),
@@ -181,23 +182,38 @@ fun FreeLabScreen(
                                 .background(Color(0xFF1A1A2E), RoundedCornerShape(8.dp))
                                 .padding(12.dp)
                         ) {
-                            when {
-                                queryResult == null -> {
+                            when (executionState) {
+                                is ExecutionState.Idle -> {
                                     Text(
                                         "Run a query to see results",
                                         color = Color(0xFFB0B0B0),
                                         modifier = Modifier.align(Alignment.Center)
                                     )
                                 }
-                                queryResult!!.success -> {
-                                    ResultTable(
-                                        headers = queryResult!!.headers,
-                                        rows = queryResult!!.rows
+                                is ExecutionState.Loading -> {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFF4FFFB0),
+                                        modifier = Modifier.align(Alignment.Center)
                                     )
                                 }
-                                else -> {
+                                is ExecutionState.Success -> {
+                                    if (executionState.headers.isNotEmpty() && 
+                                        executionState.rows.isNotEmpty()) {
+                                        ResultTable(
+                                            headers = executionState.headers,
+                                            rows = executionState.rows
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Query executed successfully.",
+                                            color = Color(0xFFB0B0B0),
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    }
+                                }
+                                is ExecutionState.Error -> {
                                     Text(
-                                        "Error: ${queryResult!!.error}",
+                                        text = "Error: ${executionState.message}",
                                         color = Color(0xFFFF6B6B),
                                         modifier = Modifier.align(Alignment.Center)
                                     )

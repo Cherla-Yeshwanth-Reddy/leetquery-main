@@ -23,24 +23,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import com.leetquery.services.TutorialService
 import com.leetquery.ui.components.*
-import com.leetquery.viewmodels.SqlViewModel
+import com.leetquery.viewmodels.SqlExecutionViewModel
+import com.leetquery.viewmodels.ExecutionState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SqlEditorScreen(
     navController: NavController,
-    viewModel: SqlViewModel = viewModel()
+    viewModel: SqlExecutionViewModel = viewModel(),
+    problemsViewModel: ProblemsViewModel? = null
 ) {
-    val stage by viewModel.currentStage.collectAsState()
-    var queryText by remember(stage) { mutableStateOf(stage.initialSql) }
-    val queryResult by viewModel.queryResult.collectAsState()
-    val validationResult by viewModel.validationResult.collectAsState()
-    val stageCompleted by viewModel.stageCompleted.collectAsState()
+    val executionState by viewModel.executionState.collectAsState()
+    val validationErrors by viewModel.validationErrors.collectAsState()
+    val currentProblem by viewModel.currentProblem.collectAsState()
+    val isCompleted by viewModel.isCompleted.collectAsState()
+    val queryText by viewModel.currentQuery.collectAsState()
+
+    // Problems Mode selection (if provided via ProblemsViewModel)
+    val selectedStageState = problemsViewModel?.selectedStage?.collectAsState()
+    val selectedProblemState = problemsViewModel?.selectedProblem?.collectAsState()
+    val allStagesState = problemsViewModel?.stages?.collectAsState()
+
+    val selectedStage: com.leetquery.viewmodels.Stage? = selectedStageState?.value
+    val selectedProblem: com.leetquery.viewmodels.Problem? = selectedProblemState?.value
+    val allStages: List<com.leetquery.viewmodels.Stage> = allStagesState?.value ?: emptyList()
+
+    val isProblemsMode = selectedStage != null && selectedProblem != null
+    val totalStages = allStages.size.takeIf { it > 0 } ?: 1
+
+    var queryText by remember(selectedProblem?.id) { mutableStateOf("") }
     var showSchema by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState()
-    val progress = TutorialService.getProgress()
 
     if (showSchema) {
         ModalBottomSheet(
@@ -79,14 +93,16 @@ fun SqlEditorScreen(
                     .verticalScroll(rememberScrollState())
             ) {
                 // Progress Indicator
-                StageProgressIndicator(
-                    currentStage = progress.first,
-                    totalStages = progress.second
-                )
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                // Stage Info
+                if (currentProblem != null) {
+                    StageProgressIndicator(
+                        currentStage = 1, // This can be dynamic if we add stage info to VM
+                        totalStages = 5
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                // Header / Problem Info
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -94,14 +110,14 @@ fun SqlEditorScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Stage ${stage.id}: ${stage.title}",
+                            text = currentProblem?.title ?: "SQL Editor",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 color = Color(0xFF4FFFB0),
                                 fontWeight = FontWeight.Bold
                             )
                         )
                         Text(
-                            text = stage.description,
+                            text = currentProblem?.description ?: "Write and execute SQL queries against the learning database.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = Color(0xFFB0B0B0)
                             )
@@ -118,10 +134,14 @@ fun SqlEditorScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 
                 // Hint Section
-                HintSection(hint = stage.hint)
+                val revealedHintIndex by viewModel.revealedHintIndex.collectAsState()
+                val hints by viewModel.hints.collectAsState()
+                val currentHint = if (revealedHintIndex >= 0 && revealedHintIndex < hints.size) hints[revealedHintIndex] else ""
                 
+                HintSection(hint = currentHint)
+
                 Spacer(modifier = Modifier.height(16.dp))
-                
+
                 // SQL Editor
                 Card(
                     modifier = Modifier
@@ -138,7 +158,7 @@ fun SqlEditorScreen(
                     ) {
                         BasicTextField(
                             value = queryText,
-                            onValueChange = { queryText = it },
+                            onValueChange = { viewModel.updateQuery(it) },
                             textStyle = TextStyle(
                                 color = Color(0xFFCE9178),
                                 fontFamily = FontFamily.Monospace,
@@ -155,7 +175,7 @@ fun SqlEditorScreen(
                 
                 // Run Button
                 Button(
-                    onClick = { viewModel.executeQuery(queryText) },
+                    onClick = { viewModel.executeQuery() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
@@ -177,78 +197,32 @@ fun SqlEditorScreen(
                 
                 Spacer(modifier = Modifier.height(16.dp))
                 
-                // Tutor Feedback
-                TutorFeedback(validationResult = validationResult)
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                // Relational Algebra (shown on success)
-                RelationalAlgebraView(
-                    relationalAlgebra = validationResult?.relationalAlgebra,
-                    isVisible = validationResult?.isValid == true
-                )
-                
-                // Results Table
-                queryResult?.let { result ->
-                    Spacer(modifier = Modifier.height(16.dp))
-                    ResultTable(
-                        headers = result.headers,
-                        rows = result.rows
-                    )
-                }
-                
-                // Next Stage Button (shown only when stage is completed)
-                if (stageCompleted && progress.first < progress.second) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = { 
-                            viewModel.nextStage()
-                            queryText = ""
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .shadow(8.dp, RoundedCornerShape(12.dp)),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF4FFFB0)
-                        )
-                    ) {
-                        Text(
-                            "Next Stage →",
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F0F1E)
-                            )
-                        )
+                // Results / Errors
+                when (executionState) {
+                    is ExecutionState.Idle -> {}
+                    is ExecutionState.Loading -> {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color(0xFF4FFFB0))
+                        }
                     }
-                } else if (stageCompleted && progress.first == progress.second) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color(0xFF1B4D3E)
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "🎉 Congratulations!",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    color = Color(0xFF4FFFB0),
-                                    fontWeight = FontWeight.Bold
-                                )
+                    is ExecutionState.Success -> {
+                        if (executionState.headers.isNotEmpty() && executionState.rows.isNotEmpty()) {
+                            ResultTable(
+                                headers = executionState.headers,
+                                rows = executionState.rows
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "You've completed all 12 stages!",
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    color = Color.White
-                                )
-                            )
+                        } else {
+                            Text("Query executed successfully.", color = Color.White)
+                        }
+                        
+                        if (isCompleted) {
+                            Text("Challenge Completed!", color = Color(0xFF4FFFB0), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    is ExecutionState.Error -> {
+                        Text("Error: ${executionState.message}", color = Color(0xFFFF6B6B))
+                        validationErrors.forEach { error ->
+                            Text("• ${error.message}", color = Color(0xFFFF6B6B), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

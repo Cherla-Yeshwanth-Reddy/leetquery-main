@@ -11,6 +11,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -27,7 +29,7 @@ import com.leetquery.ui.components.HomeTopBar
 fun StageListScreen(
     navController: NavController
 ) {
-    val stages = StageRepository.getAllStages()
+    val stages by StageRepository.stagesFlow.collectAsState()
     
     Scaffold(
         topBar = {
@@ -79,7 +81,7 @@ fun StageListScreen(
                         StageCard(
                             stage = stage,
                             onClick = {
-                                if (stage.isUnlocked) {
+                                if (!stage.isLocked) {
                                     navController.navigate("stage/${stage.id}")
                                 }
                             }
@@ -96,13 +98,14 @@ fun StageCard(
     stage: SqlStage,
     onClick: () -> Unit
 ) {
+    val isUnlocked = !stage.isLocked
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = stage.isUnlocked) { onClick() },
+            .clickable(enabled = isUnlocked) { onClick() },
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (stage.isUnlocked) 
+            containerColor = if (isUnlocked) 
                 Color(0xFF1E1E1E) 
             else 
                 Color(0xFF121212)
@@ -122,9 +125,9 @@ fun StageCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Stage ${stage.id}",
+                        text = "Week ${stage.weekNumber} - Stage ${stage.stageNumber}",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = if (stage.isUnlocked) 
+                            color = if (isUnlocked) 
                                 Color(0xFF4FFFB0) 
                             else 
                                 Color(0xFF505050)
@@ -137,7 +140,7 @@ fun StageCard(
                 Text(
                     text = stage.title,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        color = if (stage.isUnlocked) 
+                        color = if (isUnlocked) 
                             Color.White 
                         else 
                             Color(0xFF707070),
@@ -150,7 +153,7 @@ fun StageCard(
                 Text(
                     text = stage.description,
                     style = MaterialTheme.typography.bodySmall.copy(
-                        color = if (stage.isUnlocked) 
+                        color = if (isUnlocked) 
                             Color(0xFFB0B0B0) 
                         else 
                             Color(0xFF505050)
@@ -160,9 +163,9 @@ fun StageCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 
                 Text(
-                    text = "${stage.problems.size} problem${if (stage.problems.size > 1) "s" else ""}",
+                    text = stage.difficulty,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (stage.isUnlocked) 
+                        color = if (isUnlocked) 
                             Color(0xFF4FFFB0) 
                         else 
                             Color(0xFF505050)
@@ -171,12 +174,12 @@ fun StageCard(
             }
             
             Icon(
-                imageVector = if (stage.isUnlocked) 
+                imageVector = if (isUnlocked) 
                     Icons.Default.CheckCircle 
                 else 
                     Icons.Default.Lock,
                 contentDescription = null,
-                tint = if (stage.isUnlocked) 
+                tint = if (isUnlocked) 
                     Color(0xFF4FFFB0) 
                 else 
                     Color(0xFF505050),

@@ -2,13 +2,13 @@ package com.leetquery.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.leetquery.models.QueryType
 import com.leetquery.models.SqlProblem
 import com.leetquery.models.ValidationResult
 import com.leetquery.repositories.ProgressRepository
 import com.leetquery.repositories.StageRepository
 import com.leetquery.services.QueryValidator
 import com.leetquery.services.SupabaseService
-import com.leetquery.services.TutorialService
 import io.github.jan.supabase.gotrue.gotrue
 import io.ktor.client.*
 import io.ktor.client.call.*
@@ -26,10 +26,10 @@ import kotlinx.serialization.Serializable
 data class QueryResponse(
     val success: Boolean,
     val queryType: String,
-    val headers: List<String>,
-    val rows: List<List<String>>,
-    val rowCount: Int,
-    val message: String
+    val headers: List<String>? = null,
+    val rows: List<List<String>>? = null,
+    val rowCount: Int? = null,
+    val message: String? = null
 )
 
 data class QueryResult(
@@ -42,7 +42,6 @@ data class QueryResult(
 
 class SqlViewModel : ViewModel() {
     private val queryValidator = QueryValidator()
-    private val progressRepository = ProgressRepository()
     
     private val httpClient = HttpClient(Android) {
         install(ContentNegotiation) {
@@ -53,19 +52,11 @@ class SqlViewModel : ViewModel() {
     init {
         // Load user progress on initialization
         viewModelScope.launch {
-            try {
-                // Get current user ID from Supabase
-                val userId = SupabaseService.client?.gotrue?.currentUserOrNull()?.id ?: return@launch
-                
-                // Load unlocked stages
-                val unlockedStages = progressRepository.loadUserProgress(userId)
-                
-                // Unlock stages in StageRepository
-                unlockedStages.forEach { stageId ->
+            ProgressRepository.loadUserProgress().onSuccess {
+                // Unlock stages in StageRepository based on loaded progress
+                ProgressRepository.getCompletedStages().forEach { stageId ->
                     StageRepository.unlockStage(stageId)
                 }
-            } catch (e: Exception) {
-                // Silently fail - user will start from stage 1
             }
         }
     }
@@ -76,14 +67,16 @@ class SqlViewModel : ViewModel() {
     private val _validationResult = MutableStateFlow<ValidationResult?>(null)
     val validationResult = _validationResult.asStateFlow()
     
-    private val _currentStage = MutableStateFlow(TutorialService.getCurrentStage())
-    val currentStage = _currentStage.asStateFlow()
-    
-    private val _stageCompleted = MutableStateFlow(false)
-    val stageCompleted = _stageCompleted.asStateFlow()
-    
     private val _isCorrectAnswer = MutableStateFlow<Boolean?>(null)
     val isCorrectAnswer = _isCorrectAnswer.asStateFlow()
+
+    private var problemStartTime = 0L
+    private var problemAttempts = 0
+
+    fun startProblemTracking() {
+        problemStartTime = System.currentTimeMillis()
+        problemAttempts = 0
+    }
     
     val schemaData = listOf(
         com.leetquery.ui.components.TableSchema(
@@ -102,29 +95,21 @@ class SqlViewModel : ViewModel() {
 
     fun executeQuery(query: String) {
         viewModelScope.launch {
-            val stage = _currentStage.value
-            
             // Execute query against real backend
             val result = executeRealQuery(query)
             _queryResult.value = result
             
-            // Validate query using QueryValidator
+            // Validate query using QueryValidator (mode-agnostic)
+            val detectedType = QueryType.fromQuery(query)
             val validation = queryValidator.validate(
                 query = query,
-                expectedType = stage.expectedType,
-                expectedResult = stage.expectedResult,
-                actualResult = null,  // Could use result data for validation
-                relationalAlgebra = stage.relationalAlgebra
+                expectedType = detectedType,
+                expectedResult = null,
+                actualResult = null,
+                relationalAlgebra = null
             )
-            
+
             _validationResult.value = validation
-            
-            // Mark stage as completed if validation passed and query succeeded
-            if (validation.isValid && result.success) {
-                _stageCompleted.value = true
-            } else {
-                _stageCompleted.value = false
-            }
         }
     }
     
@@ -139,9 +124,9 @@ class SqlViewModel : ViewModel() {
 
             QueryResult(
                 success = response.success,
-                headers = response.headers,
-                rows = response.rows,
-                message = response.message
+                headers = response.headers ?: emptyList(),
+                rows = response.rows ?: emptyList(),
+                message = response.message ?: ""
             )
 
         } catch (e: Exception) {
@@ -150,22 +135,6 @@ class SqlViewModel : ViewModel() {
                 error = e.message ?: "Network error"
             )
         }
-    }
-    
-    fun nextStage() {
-        val stage = _currentStage.value
-        TutorialService.markStageComplete(stage.id)
-        _currentStage.value = TutorialService.getCurrentStage()
-        _validationResult.value = null
-        _queryResult.value = null
-        _stageCompleted.value = false
-    }
-    
-    fun resetStage() {
-        _validationResult.value = null
-        _queryResult.value = null
-        _stageCompleted.value = false
-        _isCorrectAnswer.value = null
     }
     
     suspend fun validateQuery(userQuery: String, problem: SqlProblem): Boolean {
@@ -177,10 +146,23 @@ class SqlViewModel : ViewModel() {
                         userResult.rows == expectedResult.rows
         
         _isCorrectAnswer.value = isCorrect
+
+        if (isCorrect) {
+            val solveTime = if (problemStartTime > 0) System.currentTimeMillis() - problemStartTime else 0L
+            viewModelScope.launch {
+                SolvedProblemsRepository.markProblemSolved(
+                    problemId = problem.id,
+                    solveTimeMs = solveTime,
+                    attempts = problemAttempts
+                )
+            }
+        }
+        
         return isCorrect
     }
     
-    fun executeQueryWithValidation(query: String, problem: SqlProblem, stageId: Int) {
+    fun executeQueryWithValidation(query: String, problem: SqlProblem, stageId: String) {
+        problemAttempts++
         viewModelScope.launch {
             // Execute the query first
             val result = executeRealQuery(query)
@@ -188,7 +170,6 @@ class SqlViewModel : ViewModel() {
             
             // Validate against expected solution
             val isCorrect = validateQuery(query, problem)
-            _isCorrectAnswer.value = isCorrect
             
             // Unlock next stage if correct
             if (isCorrect) {
@@ -197,17 +178,13 @@ class SqlViewModel : ViewModel() {
         }
     }
     
-    fun unlockNextStage(currentStageId: Int) {
-        val nextStageId = currentStageId + 1
-        StageRepository.unlockStage(nextStageId)
-        
-        // Save progress to Supabase
+    fun unlockNextStage(currentStageId: String) {
         viewModelScope.launch {
-            try {
-                val userId = SupabaseService.client?.gotrue?.currentUserOrNull()?.id ?: return@launch
-                progressRepository.saveStageProgress(userId, nextStageId)
-            } catch (e: Exception) {
-                // Silently fail - progress will be lost but stage is still unlocked locally
+            val nextStage = StageRepository.getNextUnlockedStage(currentStageId)
+            if (nextStage != null) {
+                StageRepository.unlockStage(nextStage.id)
+                // Save progress to Supabase
+                ProgressRepository.markStageComplete(nextStage.id)
             }
         }
     }

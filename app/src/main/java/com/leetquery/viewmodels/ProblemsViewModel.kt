@@ -46,6 +46,13 @@ class ProblemsViewModel : ViewModel() {
     private val _problems = MutableStateFlow<List<Problem>>(emptyList())
     val problems: StateFlow<List<Problem>> = _problems.asStateFlow()
 
+    // Currently selected problem and its stage (for Problems Mode flow)
+    private val _selectedStage = MutableStateFlow<Stage?>(null)
+    val selectedStage: StateFlow<Stage?> = _selectedStage.asStateFlow()
+
+    private val _selectedProblem = MutableStateFlow<Problem?>(null)
+    val selectedProblem: StateFlow<Problem?> = _selectedProblem.asStateFlow()
+
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
@@ -70,6 +77,11 @@ class ProblemsViewModel : ViewModel() {
         } finally {
             _isLoading.value = false
         }
+    }
+
+    fun selectProblem(stage: Stage, problem: Problem) {
+        _selectedStage.value = stage
+        _selectedProblem.value = problem
     }
 
     override fun onCleared() {

@@ -72,9 +72,8 @@ fun ScenarioListScreen(navController: NavController) {
                 ) {
                     items(scenarios) { scenario ->
                         ScenarioItem(scenario) {
-                            // In a real app, we'd pass scenario ID. 
-                            // For now, we only have one, so we go to the Editor.
-                            navController.navigate(Screen.SqlEditor.route)
+                            // Tutorial mode: Week 1, Challenge ID 1 (based on TutorialService)
+                            navController.navigate("tutorial_mode/1/1")
                         }
                     }
                 }
